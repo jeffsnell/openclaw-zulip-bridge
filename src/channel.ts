@@ -1,46 +1,13 @@
 import {
   createChatChannelPlugin,
-  getChatChannelMeta,
   deleteAccountFromConfigSection,
   setAccountEnabledInConfigSection,
   formatPairingApproveHint,
   type ChannelAccountSnapshot,
 } from "openclaw/plugin-sdk/channel-core";
-import { DEFAULT_ACCOUNT_ID, normalizeAccountId } from "openclaw/plugin-sdk/core";
-import { setZulipRuntime } from "./runtime.js";
+import { DEFAULT_ACCOUNT_ID } from "openclaw/plugin-sdk/core";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/channel-core";
 import type { ZulipConfig } from "./types.js";
-
-let monitorAbortController: AbortController | null = null;
-
-async function startZulipMonitor(cfg: OpenClawConfig, statusSink: any) {
-  if (monitorAbortController && !monitorAbortController.signal.aborted) {
-    return;
-  }
-
-  const accountIds = listZulipAccountIds(cfg);
-  for (const accountId of accountIds) {
-    const account = resolveZulipAccount({ cfg, accountId });
-    if (account.enabled && account.apiKey && account.email && account.baseUrl) {
-      monitorAbortController = new AbortController();
-      const { monitorZulipProvider } = await import("./zulip/monitor.js");
-      monitorZulipProvider({
-        apiKey: account.apiKey,
-        email: account.email,
-        baseUrl: account.baseUrl,
-        accountId: accountId,
-        config: cfg,
-        abortSignal: monitorAbortController.signal,
-        statusSink: statusSink,
-      }).catch((err) => {
-        // Monitor exited or crashed; allow restart on next probe
-        monitorAbortController?.abort();
-        monitorAbortController = null;
-      });
-      break;
-    }
-  }
-}
 import { resolveZulipGroupRequireMention } from "./group-mentions.js";
 import { looksLikeZulipTargetId, normalizeZulipMessagingTarget } from "./normalize.js";
 import { getZulipRuntime } from "./runtime.js";
@@ -50,8 +17,7 @@ import {
   resolveZulipAccount,
   type ResolvedZulipAccount,
 } from "./zulip/accounts.js";
-import { normalizeZulipBaseUrl } from "./zulip/client.js";
-import { maskPII, formatZulipLog } from "./zulip/monitor-helpers.js";
+import { maskPII } from "./zulip/monitor-helpers.js";
 import { monitorZulipProvider } from "./zulip/monitor.js";
 import { probeZulip } from "./zulip/probe.js";
 import { sendMessageZulip } from "./zulip/send.js";
@@ -144,86 +110,107 @@ export const zulipPlugin = createChatChannelPlugin<ResolvedZulipAccount>({
     groups: {
       resolveRequireMention: resolveZulipGroupRequireMention,
     },
+    status: {
+      defaultRuntime: {
+        accountId: DEFAULT_ACCOUNT_ID,
+        running: false,
+        connected: false,
+        lastConnectedAt: null,
+        lastDisconnect: null,
+        lastStartAt: null,
+        lastStopAt: null,
+        lastError: null,
+      },
+      buildChannelSummary: ({ snapshot }) => {
+        const zulipSnapshot = snapshot as ChannelAccountSnapshot & {
+          apiKeySource?: string;
+          emailSource?: string;
+          baseUrl?: string | null;
+        };
+        return {
+          configured: zulipSnapshot.configured ?? false,
+          apiKeySource: zulipSnapshot.apiKeySource ?? "none",
+          emailSource: zulipSnapshot.emailSource ?? "none",
+          running: zulipSnapshot.running ?? false,
+          connected: zulipSnapshot.connected ?? false,
+          lastStartAt: zulipSnapshot.lastStartAt ?? null,
+          lastStopAt: zulipSnapshot.lastStopAt ?? null,
+          lastError: zulipSnapshot.lastError ?? null,
+          baseUrl: zulipSnapshot.baseUrl ?? null,
+          probe: zulipSnapshot.probe,
+          lastProbeAt: zulipSnapshot.lastProbeAt ?? null,
+        };
+      },
+      probeAccount: async ({ account, timeoutMs }) => {
+        const apiKey = account.apiKey?.trim();
+        const email = account.email?.trim();
+        const baseUrl = account.baseUrl?.trim();
+        if (!apiKey || !email || !baseUrl) {
+          return { ok: false, error: "apiKey, email, or url missing" };
+        }
+        return await probeZulip(baseUrl, email, apiKey, timeoutMs);
+      },
+      buildAccountSnapshot: ({ account, runtime, probe }) => {
+        const snapshot: ChannelAccountSnapshot = {
+          accountId: account.accountId,
+          name: account.name,
+          enabled: account.enabled,
+          configured: Boolean(account.apiKey && account.email && account.baseUrl),
+          apiKeySource: account.apiKeySource,
+          emailSource: account.emailSource,
+          baseUrl: account.baseUrl,
+          running: runtime?.running ?? false,
+          connected: runtime?.connected ?? false,
+          lastConnectedAt: runtime?.lastConnectedAt ?? null,
+          lastDisconnect: runtime?.lastDisconnect ?? null,
+          lastStartAt: runtime?.lastStartAt ?? null,
+          lastStopAt: runtime?.lastStopAt ?? null,
+          lastError: runtime?.lastError ?? null,
+          probe: probe
+            ? {
+                ...probe,
+                email: probe.email ? maskPII(probe.email) : undefined,
+              }
+            : undefined,
+          lastInboundAt: runtime?.lastInboundAt ?? null,
+          lastOutboundAt: runtime?.lastOutboundAt ?? null,
+        };
+        return snapshot;
+      },
+    },
+    gateway: {
+      startAccount: async (ctx) => {
+        const account = ctx.account;
+        const apiKey = account.apiKey?.trim();
+        const email = account.email?.trim();
+        const baseUrl = account.baseUrl?.trim();
+        if (!apiKey || !email || !baseUrl) {
+          throw new Error(`Zulip account "${account.accountId}" is missing apiKey, email, or url`);
+        }
+
+        ctx.log?.info?.(`[${account.accountId}] starting provider`);
+        return monitorZulipProvider({
+          apiKey,
+          email,
+          baseUrl,
+          accountId: account.accountId,
+          config: ctx.cfg as OpenClawConfig,
+          runtime: ctx.runtime,
+          abortSignal: ctx.abortSignal,
+          statusSink: (patch) =>
+            ctx.setStatus({
+              accountId: account.accountId,
+              ...patch,
+            }),
+        });
+      },
+    },
     messaging: {
       normalizeTarget: normalizeZulipMessagingTarget,
       targetResolver: {
         looksLikeId: looksLikeZulipTargetId,
         hint: "<stream:NAME[:topic]|user:email|#stream[:topic]|@email>",
       },
-    },
-  },
-  status: {
-    defaultRuntime: {
-      accountId: DEFAULT_ACCOUNT_ID,
-      running: false,
-      connected: false,
-      lastConnectedAt: null,
-      lastDisconnect: null,
-      lastStartAt: null,
-      lastStopAt: null,
-      lastError: null,
-    },
-    buildChannelSummary: ({ snapshot }) => {
-      const zulipSnapshot = snapshot as ChannelAccountSnapshot & {
-        apiKeySource?: string;
-        emailSource?: string;
-        baseUrl?: string | null;
-      };
-      return {
-        configured: zulipSnapshot.configured ?? false,
-        apiKeySource: zulipSnapshot.apiKeySource ?? "none",
-        emailSource: zulipSnapshot.emailSource ?? "none",
-        running: zulipSnapshot.running ?? false,
-        connected: zulipSnapshot.connected ?? false,
-        lastStartAt: zulipSnapshot.lastStartAt ?? null,
-        lastStopAt: zulipSnapshot.lastStopAt ?? null,
-        lastError: zulipSnapshot.lastError ?? null,
-        baseUrl: zulipSnapshot.baseUrl ?? null,
-        probe: zulipSnapshot.probe,
-        lastProbeAt: zulipSnapshot.lastProbeAt ?? null,
-      };
-    },
-    probeAccount: async ({ account, timeoutMs, cfg, statusSink }) => {
-      const apiKey = account.apiKey?.trim();
-      const email = account.email?.trim();
-      const baseUrl = account.baseUrl?.trim();
-      if (!apiKey || !email || !baseUrl) {
-        return { ok: false, error: "apiKey, email, or url missing" };
-      }
-      
-      if ((!monitorAbortController || monitorAbortController.signal.aborted) && cfg && statusSink) {
-        startZulipMonitor(cfg as OpenClawConfig, statusSink).catch((err) => {
-        });
-      }
-      
-      return await probeZulip(baseUrl, email, apiKey, timeoutMs);
-    },
-    buildAccountSnapshot: ({ account, runtime, probe }) => {
-      const snapshot: ChannelAccountSnapshot = {
-        accountId: account.accountId,
-        name: account.name,
-        enabled: account.enabled,
-        configured: Boolean(account.apiKey && account.email && account.baseUrl),
-        apiKeySource: account.apiKeySource,
-        emailSource: account.emailSource,
-        baseUrl: account.baseUrl,
-        running: runtime?.running ?? false,
-        connected: runtime?.connected ?? false,
-        lastConnectedAt: runtime?.lastConnectedAt ?? null,
-        lastDisconnect: runtime?.lastDisconnect ?? null,
-        lastStartAt: runtime?.lastStartAt ?? null,
-        lastStopAt: runtime?.lastStopAt ?? null,
-        lastError: runtime?.lastError ?? null,
-        probe: probe
-          ? {
-              ...probe,
-              email: probe.email ? maskPII(probe.email) : undefined,
-            }
-          : undefined,
-        lastInboundAt: runtime?.lastInboundAt ?? null,
-        lastOutboundAt: runtime?.lastOutboundAt ?? null,
-      };
-      return snapshot;
     },
   },
   security: {

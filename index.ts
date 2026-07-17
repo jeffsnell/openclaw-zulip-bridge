@@ -1,7 +1,6 @@
 import { defineChannelPluginEntry } from "openclaw/plugin-sdk/channel-core";
 import { zulipPlugin } from "./src/channel.js";
 import { setZulipRuntime } from "./src/runtime.js";
-import { listZulipAccountIds, resolveZulipAccount } from "./src/zulip/accounts.js";
 export { zulipPlugin } from "./src/channel.js";
 export { setZulipRuntime } from "./src/runtime.js";
 
@@ -39,40 +38,6 @@ export default defineChannelPluginEntry({
 
     api.registerChannel({ plugin: zulipPlugin });
     setZulipRuntime(runtime);
-
-    const accountIds = listZulipAccountIds(cfg);
-
-    if (accountIds.length === 0) {
-      logger.warn("[zulip] No accounts detected.");
-      return;
-    }
-
-    logger.info(`[zulip] Initializing ${accountIds.length} account(s): ${accountIds.join(", ")}`);
-
-    for (const accountId of accountIds) {
-      const account = resolveZulipAccount({ cfg, accountId });
-      const isConfigured = account?.apiKey && account?.email && account?.baseUrl;
-
-      if (isConfigured && account.enabled) {
-        logger.info(`[zulip] [${accountId}] Starting monitor for ${account.email}`);
-
-        import("./src/zulip/monitor.js")
-          .then(({ monitorZulipProvider }) =>
-            monitorZulipProvider({
-              apiKey: account.apiKey,
-              email: account.email,
-              baseUrl: account.baseUrl,
-              accountId,
-              config: cfg,
-            }),
-          )
-          .catch((err) => {
-            logger.error(`[zulip] [${accountId}] Fatal:`, err);
-          });
-      } else {
-        logger.warn(`[zulip] [${accountId}] Missing credentials. Check apiKey, email, and baseUrl.`);
-      }
-    }
     logger.info("[zulip] Plugin registration complete.");
   },
 });
