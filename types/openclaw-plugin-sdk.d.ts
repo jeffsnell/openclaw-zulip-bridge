@@ -129,6 +129,19 @@ declare module "openclaw/plugin-sdk/channel-config-schema" {
   export const markLegacyAlias: any;
 }
 
+declare module "openclaw/plugin-sdk/bundled-channel-config-schema" {
+  export type BlockStreamingCoalesceConfig = any;
+  export type DmPolicy = any;
+  export type GroupPolicy = any;
+  export const BlockStreamingCoalesceSchema: any;
+  export const DmPolicySchema: any;
+  export const GroupPolicySchema: any;
+  export const MarkdownConfigSchema: any;
+  export const requireOpenAllowFrom: any;
+  export const buildChannelConfigSchema: any;
+  export const buildCatchallMultiAccountChannelSchema: any;
+}
+
 declare module "openclaw/plugin-sdk/setup" {
   export type ChannelSetupAdapter = any;
   export type ChannelSetupField = any;

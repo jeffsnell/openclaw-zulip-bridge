@@ -1,7 +1,6 @@
 import { defineChannelPluginEntry } from "openclaw/plugin-sdk/channel-core";
 import { zulipPlugin } from "./src/channel.js";
 import { setZulipRuntime } from "./src/runtime.js";
-import { monitorZulipProvider } from "./src/zulip/monitor.js";
 import { listZulipAccountIds, resolveZulipAccount } from "./src/zulip/accounts.js";
 export { zulipPlugin } from "./src/channel.js";
 export { setZulipRuntime } from "./src/runtime.js";
@@ -57,15 +56,19 @@ export default defineChannelPluginEntry({
       if (isConfigured && account.enabled) {
         logger.info(`[zulip] [${accountId}] Starting monitor for ${account.email}`);
 
-        monitorZulipProvider({
-          apiKey: account.apiKey,
-          email: account.email,
-          baseUrl: account.baseUrl,
-          accountId,
-          config: cfg,
-        }).catch((err) => {
-          logger.error(`[zulip] [${accountId}] Fatal:`, err);
-        });
+        import("./src/zulip/monitor.js")
+          .then(({ monitorZulipProvider }) =>
+            monitorZulipProvider({
+              apiKey: account.apiKey,
+              email: account.email,
+              baseUrl: account.baseUrl,
+              accountId,
+              config: cfg,
+            }),
+          )
+          .catch((err) => {
+            logger.error(`[zulip] [${accountId}] Fatal:`, err);
+          });
       } else {
         logger.warn(`[zulip] [${accountId}] Missing credentials. Check apiKey, email, and baseUrl.`);
       }

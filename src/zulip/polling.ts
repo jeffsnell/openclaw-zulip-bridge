@@ -5,6 +5,8 @@ import { formatZulipLog, delay, maskPII } from "./monitor-helpers.js";
 import { ZulipQueueManager } from "./queue-manager.js";
 import type { MonitorZulipOpts } from "./monitor.js";
 
+const IDLE_EVENT_DELAY_MS = 5000;
+
 /**
  * Performs a single polling cycle for Zulip events.
  */
@@ -17,6 +19,7 @@ export async function pollOnce(params: {
   pollBackoffMs: number;
   resetPollBackoff: () => void;
   processMessage: (message: ZulipMessage) => Promise<void>;
+  idleEventDelayMs?: number;
 }): Promise<{ pollBackoffMs: number; shouldContinue: boolean }> {
   const {
     client,
@@ -48,7 +51,7 @@ export async function pollOnce(params: {
       queueId: queue.queueId,
       lastEventId: queue.lastEventId,
       timeoutMs: 90000,
-      retryBaseDelayMs: 1000,
+      retryBaseDelayMs: 10000,
       signal: opts.abortSignal,
     });
 
@@ -65,6 +68,7 @@ export async function pollOnce(params: {
     }
 
     const events = response.events ?? [];
+    const messageEvents = events.filter((event) => event.type === "message" && event.message);
     if (events.length > 0) {
       
       core.log?.(
@@ -72,6 +76,7 @@ export async function pollOnce(params: {
           accountId,
           queueId: maskPII(queue.queueId),
           count: events.length,
+          messages: messageEvents.length,
         }),
       );
     }
@@ -80,10 +85,6 @@ export async function pollOnce(params: {
       connected: true,
       lastConnectedAt: Date.now(),
     });
-
-    if (events.length === 0) {
-      await delay(1000);
-    }
 
     resetPollBackoff();
     pollBackoffMs = 0;
@@ -110,6 +111,10 @@ export async function pollOnce(params: {
         // It's in a finally block to make sure progress is not lost upon errors.
         await queueManager.updateLastEventId(maxEventId);
       }
+    }
+
+    if (messageEvents.length === 0) {
+      await delay(params.idleEventDelayMs ?? IDLE_EVENT_DELAY_MS);
     }
   } catch (err) {
     if (opts.abortSignal?.aborted) {
@@ -140,8 +145,9 @@ export async function pollOnce(params: {
     } else {
       pollBackoffMs = Math.min(30000, pollBackoffMs * 2);
     }
-    const waitMs =
-      retryAfterMs && retryAfterMs > 0 ? Math.min(30000, retryAfterMs) : pollBackoffMs;
+    const retryAfterDelay =
+      retryAfterMs && retryAfterMs > 0 ? Math.max(baseDelay, retryAfterMs) : undefined;
+    const waitMs = retryAfterDelay ? Math.min(30000, retryAfterDelay) : pollBackoffMs;
     await delay(waitMs);
   }
 

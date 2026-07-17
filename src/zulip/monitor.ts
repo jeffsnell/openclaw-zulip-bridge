@@ -52,16 +52,79 @@ export type MonitorZulipOpts = {
 const RECENT_MESSAGE_TTL_MS = 5 * 60_000;
 const RECENT_MESSAGE_MAX = 2000;
 const DEFAULT_TOPIC = "general";
+const INIT_RETRY_BASE_MS = 10_000;
+const INIT_RETRY_MAX_MS = 60_000;
+const activeMonitors = new Map<string, Promise<void>>();
+
+async function initializeZulipMonitorWithRetry(params: {
+  opts: MonitorZulipOpts;
+  core: ReturnType<typeof getZulipRuntime>;
+}): Promise<Awaited<ReturnType<typeof initializeZulipMonitor>>> {
+  let attempt = 0;
+  while (!params.opts.abortSignal?.aborted) {
+    try {
+      return await initializeZulipMonitor(params);
+    } catch (err) {
+      attempt += 1;
+      const status = (err as { status?: number })?.status;
+      const retryAfterMs = (err as { retryAfterMs?: number })?.retryAfterMs;
+      const fallbackDelayMs = Math.min(INIT_RETRY_MAX_MS, INIT_RETRY_BASE_MS * 2 ** (attempt - 1));
+      const delayMs =
+        retryAfterMs && retryAfterMs > 0 ? Math.min(INIT_RETRY_MAX_MS, retryAfterMs) : fallbackDelayMs;
+
+      params.core.error?.(
+        formatZulipLog("zulip monitor initialization failed, retrying", {
+          accountId: params.opts.accountId,
+          attempt,
+          status,
+          delayMs,
+          error: String(err),
+        }),
+      );
+      params.opts.statusSink?.({
+        running: true,
+        connected: false,
+        lastError: String(err),
+      });
+      await delay(delayMs);
+    }
+  }
+  throw new Error("Zulip monitor initialization aborted");
+}
 
 export async function monitorZulipProvider(opts: MonitorZulipOpts = {}): Promise<void> {
   const core = getZulipRuntime();
+  const monitorKey = opts.accountId ?? "default";
+  const active = activeMonitors.get(monitorKey);
+  if (active) {
+    core.log?.(formatZulipLog("zulip monitor already running", { accountId: opts.accountId }));
+    opts.statusSink?.({
+      running: true,
+      lastError: null,
+    });
+    return active;
+  }
+
+  const promise = runZulipMonitor(opts);
+  activeMonitors.set(monitorKey, promise);
+  try {
+    await promise;
+  } finally {
+    if (activeMonitors.get(monitorKey) === promise) {
+      activeMonitors.delete(monitorKey);
+    }
+  }
+}
+
+async function runZulipMonitor(opts: MonitorZulipOpts = {}): Promise<void> {
+  const core = getZulipRuntime();
   core.log?.(formatZulipLog("zulip monitor starting", { accountId: opts.accountId }));
 
-  // Assert health immediately so the host health-monitor doesn't kill us during initialization
+  // Assert liveness immediately so the host health-monitor does not kill us during initialization.
   opts.statusSink?.({
     running: true,
-    connected: true,
-    lastConnectedAt: Date.now(),
+    connected: false,
+    lastStartAt: Date.now(),
   });
 
   try {
@@ -73,7 +136,14 @@ export async function monitorZulipProvider(opts: MonitorZulipOpts = {}): Promise
       botEmail,
       botUsername,
       baseUrl,
-    } = await initializeZulipMonitor({ opts, core });
+    } = await initializeZulipMonitorWithRetry({ opts, core });
+
+    opts.statusSink?.({
+      running: true,
+      connected: true,
+      lastConnectedAt: Date.now(),
+      lastError: null,
+    });
 
     const logger = core.logging.getChildLogger({ module: "zulip" });
     const logVerboseMessage = core.logging.shouldLogVerbose()

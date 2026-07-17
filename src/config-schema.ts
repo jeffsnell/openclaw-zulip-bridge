@@ -6,7 +6,7 @@ import {
   GroupPolicySchema,
   MarkdownConfigSchema,
   requireOpenAllowFrom,
-} from "openclaw/plugin-sdk/channel-config-schema";
+} from "openclaw/plugin-sdk/bundled-channel-config-schema";
 import { z } from "openclaw/plugin-sdk/zod";
 import { zulipChannelConfigUiHints } from "./config-ui-hints.js";
 

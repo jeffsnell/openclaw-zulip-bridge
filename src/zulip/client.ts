@@ -152,10 +152,12 @@ export function createZulipClient(params: {
     const res = await fetchImpl(url, { ...init, headers });
     if (!res.ok) {
       const detail = await readZulipError(res);
+      const retryAfterMs = resolveRetryAfterMs(res);
       const error = new Error(
         `Zulip API ${res.status} ${res.statusText}: ${detail || "unknown error"}`,
-      ) as Error & { status?: number };
+      ) as Error & { status?: number; retryAfterMs?: number };
       error.status = res.status;
+      error.retryAfterMs = retryAfterMs;
       throw error;
     }
     return (await res.json()) as T;
@@ -229,7 +231,9 @@ export async function zulipRequestWithRetry<T>(
 
     const base = status === 429 ? rateLimitDelayMs : baseDelayMs;
     const backoff = Math.min(maxDelayMs, base * 2 ** attempt);
-    const waitMs = retryAfterMs && retryAfterMs > 0 ? Math.min(maxDelayMs, retryAfterMs) : backoff;
+    const retryAfterDelay =
+      retryAfterMs && retryAfterMs > 0 ? Math.max(base, retryAfterMs) : undefined;
+    const waitMs = retryAfterDelay ? Math.min(maxDelayMs, retryAfterDelay) : backoff;
     await delay(waitMs);
   }
 
@@ -335,7 +339,7 @@ export async function getZulipEvents(
     timeoutMs?: number;
   },
 ): Promise<
-  ZulipApiResponse & { events?: Array<{ id: number; type: string; message?: ZulipMessage }> }
+  ZulipApiResponse & { events?: Array<{ id?: number; type: string; message?: ZulipMessage }> }
 > {
   const qs = new URLSearchParams({
     queue_id: params.queueId,
@@ -347,7 +351,7 @@ export async function getZulipEvents(
   const timeout = setTimeout(() => controller.abort(), timeoutMs + 15000);
   try {
     return await client.request<
-      ZulipApiResponse & { events?: Array<{ id: number; type: string; message?: ZulipMessage }> }
+      ZulipApiResponse & { events?: Array<{ id?: number; type: string; message?: ZulipMessage }> }
     >(`/events?${qs.toString()}`, { signal: controller.signal });
   } finally {
     clearTimeout(timeout);
@@ -364,7 +368,7 @@ export async function getZulipEventsWithRetry(
     signal?: AbortSignal;
   },
 ): Promise<
-  ZulipApiResponse & { events?: Array<{ id: number; type: string; message?: ZulipMessage }> }
+  ZulipApiResponse & { events?: Array<{ id?: number; type: string; message?: ZulipMessage }> }
 > {
   const qs = new URLSearchParams({
     queue_id: params.queueId,
@@ -388,7 +392,7 @@ export async function getZulipEventsWithRetry(
 
   try {
     return await zulipRequestWithRetry<
-      ZulipApiResponse & { events?: Array<{ id: number; type: string; message?: ZulipMessage }> }
+      ZulipApiResponse & { events?: Array<{ id?: number; type: string; message?: ZulipMessage }> }
     >(
       client,
       `/events?${qs.toString()}`,
