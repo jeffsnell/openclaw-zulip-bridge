@@ -40,9 +40,13 @@ cd openclaw-zulip-bridge
 pnpm install
 pnpm run check
 
-# 3. Add this local path to OpenClaw's plugin load paths, then restart OpenClaw
+# 3. Add the absolute local repository path to plugins.load.paths in openclaw.json
+#    and configure channels.zulip with your bot credentials and access policy.
+
+# 4. Validate, restart, and verify
+openclaw config validate
 openclaw gateway restart
-openclaw channels status --probe
+openclaw status --deep
 ```
 
 See [Installation](#installation) for the OpenClaw config shape and Zulip channel settings.
@@ -108,13 +112,15 @@ Add the local repository path to your OpenClaw config:
 ```json
 {
   "plugins": {
+    "entries": {
+      "zulip": {
+        "enabled": true
+      }
+    },
     "load": {
       "paths": [
         "/absolute/path/to/openclaw-zulip-bridge"
       ]
-    },
-    "zulip": {
-      "enabled": true
     }
   }
 }
@@ -133,8 +139,10 @@ Add your Zulip bot credentials to OpenClaw's channel config:
       "url": "https://your-zulip-server.example.com",
       "email": "bot@example.com",
       "apiKey": "your-zulip-bot-api-key",
-      "dmPolicy": "open",
+      "dmPolicy": "allowlist",
+      "allowFrom": ["your-email@example.com", 12345],
       "groupPolicy": "allowlist",
+      "groupAllowFrom": ["your-email@example.com", 12345],
       "chatmode": "oncall",
       "streams": ["*"],
       "requireMention": true
@@ -145,17 +153,20 @@ Add your Zulip bot credentials to OpenClaw's channel config:
 
 Do not commit real Zulip API keys or OpenClaw config files. Use placeholders in documentation and keep credentials in your local OpenClaw config or environment.
 
+For allowlists, use the Zulip sender email and/or numeric Zulip user id for the human operators who should be allowed to trigger the bot. Avoid `allowFrom: ["*"]` and `groupAllowFrom: ["*"]` for normal operation when the OpenClaw agent has elevated/runtime/file tools enabled.
+
 ### 5. Restart OpenClaw And Verify
 
 ```bash
+openclaw config validate
 openclaw gateway restart
-openclaw channels status --probe
+openclaw status --deep
 ```
 
 Expected result:
 
 ```text
-Zulip default (...): enabled, configured, running, connected, works
+Zulip    ON      OK     configured
 ```
 
 ### Offline Installation
@@ -173,7 +184,7 @@ pnpm run check
 Then on the offline machine, copy the validated folder to a local project path, add that path to OpenClaw's plugin load paths, configure `channels.zulip`, restart OpenClaw, and run:
 
 ```bash
-openclaw channels status --probe
+openclaw status --deep
 ```
 
 ---
@@ -209,11 +220,29 @@ For advanced users, add to your `openclaw.json`:
 
 ```json
 {
+  "plugins": {
+    "entries": {
+      "zulip": {
+        "enabled": true
+      }
+    },
+    "load": {
+      "paths": ["/absolute/path/to/openclaw-zulip-bridge"]
+    }
+  },
   "channels": {
     "zulip": {
       "enabled": true,
-      "dmPolicy": "pairing",
-      "streams": ["*"]
+      "url": "https://your-zulip-server.example.com",
+      "email": "bot@example.com",
+      "apiKey": "your-zulip-bot-api-key",
+      "dmPolicy": "allowlist",
+      "allowFrom": ["your-email@example.com", 12345],
+      "groupPolicy": "allowlist",
+      "groupAllowFrom": ["your-email@example.com", 12345],
+      "chatmode": "oncall",
+      "streams": ["*"],
+      "requireMention": true
     }
   }
 }
@@ -232,15 +261,15 @@ For advanced users, add to your `openclaw.json`:
 | `email` | string | - | Bot email address |
 | `apiKey` | string | - | Bot API key |
 | `url` / `site` / `realm` | string | - | Zulip server URL |
-| `allowFrom` | string[] | - | DM allowlist (user emails) |
-| `groupAllowFrom` | string[] | - | Group/stream allowlist |
-| `groupPolicy` | string | `"allowlist"` | Group policy: `"open"`, `"allowlist"` |
+| `allowFrom` | string[]/number[] | - | DM allowlist (Zulip sender emails, numeric user ids, or normalized names) |
+| `groupAllowFrom` | string[]/number[] | - | Group/stream allowlist (Zulip sender emails, numeric user ids, or normalized names) |
+| `groupPolicy` | string | `"allowlist"` | Group policy: `"open"`, `"allowlist"`, `"disabled"` |
 | `requireMention` | boolean | `true` | Require @mention in streams |
 | `oncharPrefixes` | string[] | `[">", "!"]` | Trigger characters for onchar mode |
 | `mediaMaxMb` | number | `5` | Maximum media upload size (MB) |
 | `textChunkLimit` | number | `4000` | Text chunk size limit |
 | `chunkMode` | string | `"length"` | Chunking mode: `"length"`, `"newline"` |
-| `reactions` | boolean | `true` | Enable reaction-based status indicators |
+| `reactions` | object | enabled | Reaction indicators, e.g. `{ "enabled": true, "clearOnFinish": true }` |
 | `streaming` | boolean | `true` | Enable receiving streaming messages |
 | `responsePrefix` | string | - | Custom response prefix override |
 
@@ -258,20 +287,42 @@ For advanced users, add to your `openclaw.json`:
 
 After setup, verify the bridge works:
 
-1. **Check plugin status**:
+1. **Validate config**:
+
+   ```bash
+   openclaw config validate
+   ```
+
+2. **Check gateway and channel status**:
+
+   ```bash
+   openclaw status --deep
+   ```
+
+   Expected channel state:
+
+   ```text
+   Zulip    ON      OK     configured
+   ```
+
+3. **Check plugin status**:
 
    ```bash
    openclaw plugins doctor
    ```
 
-2. **Check Logs**: Look for success marker:
+4. **Check logs if status is not enough**. Useful markers include:
 
    ```
+   [zulip] Plugin registration complete.
+   [default] starting provider
    zulip queue registered [accountId=default queueId=... lastEventId=...]
    ```
 
-3. **Test Direct Message**: Send a DM to the bot
-4. **Test Stream**: Mention `@bot-name` in a monitored stream
+5. **Test direct message**: send a DM from an allowed user to the bot and confirm it replies.
+6. **Test stream**: mention `@bot-name` in a monitored stream from an allowed user and confirm it replies.
+
+If `dmPolicy` or `groupPolicy` is `allowlist`, make sure the sender is present in `allowFrom` or `groupAllowFrom`.
 
 ---
 
@@ -348,8 +399,9 @@ Check:
 pwd
 pnpm install
 pnpm run check
+openclaw config validate
 openclaw gateway restart
-openclaw channels status --probe
+openclaw status --deep
 ```
 
 Then verify your OpenClaw config points to the absolute path of this local repository.
