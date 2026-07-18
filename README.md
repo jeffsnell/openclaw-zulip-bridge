@@ -29,7 +29,9 @@ High-performance OpenClaw channel plugin for Zulip streams and private messages 
 
 ## Quick Start
 
-> 💡 **The simplest way to use this copy:** Clone the repository, validate it, add the local clone to OpenClaw's plugin load paths, then configure your Zulip bot credentials.
+> 💡 **Easiest path when you already have a trusted OpenClaw agent on the target machine:** ask that agent to clone this repository into a local project directory, run `pnpm install` and `pnpm run check`, add the local clone to OpenClaw's plugin load paths, configure the Zulip bot credentials, restart the gateway, and perform a real Zulip message/reply test.
+
+For a manual install, run:
 
 ```bash
 # 1. Clone this repository
