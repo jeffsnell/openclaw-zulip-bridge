@@ -2,9 +2,13 @@ import type { ChannelMessageActionAdapter } from "openclaw/plugin-sdk/channel-co
 import {
   type OpenClawConfig,
   type ChannelMessageActionName,
-  jsonResult,
 } from "openclaw/plugin-sdk/channel-core";
-import { getChatChannelMeta } from "openclaw/plugin-sdk/core";
+import {
+  getChatChannelMeta,
+  jsonResult,
+  readNumberParam,
+  readStringParam,
+} from "openclaw/plugin-sdk/core";
 import { resolveZulipAccount } from "./zulip/accounts.js";
 import {
   addZulipReaction,
@@ -225,66 +229,6 @@ function readSendMessageContent(params: Record<string, unknown>): string {
 }
 
 const resolvedTopicPrefixes = ["✔", "✅"];
-
-type ReadStringOptions = {
-  allowEmpty?: boolean;
-  required?: boolean;
-};
-
-type ReadNumberOptions = {
-  integer?: boolean;
-  required?: boolean;
-};
-
-function readStringParam(
-  params: Record<string, unknown>,
-  key: string,
-  options: ReadStringOptions = {},
-): string | undefined {
-  const value = params[key];
-  if (value === undefined || value === null) {
-    if (options.required) {
-      throw new Error(`${key} is required.`);
-    }
-    return undefined;
-  }
-  if (typeof value !== "string") {
-    if (options.required) {
-      throw new Error(`${key} must be a string.`);
-    }
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!trimmed && !options.allowEmpty) {
-    if (options.required) {
-      throw new Error(`${key} is required.`);
-    }
-    return undefined;
-  }
-  return options.allowEmpty ? value : trimmed;
-}
-
-function readNumberParam(
-  params: Record<string, unknown>,
-  key: string,
-  options: ReadNumberOptions = {},
-): number | undefined {
-  const value = params[key];
-  if (value === undefined || value === null || value === "") {
-    if (options.required) {
-      throw new Error(`${key} is required.`);
-    }
-    return undefined;
-  }
-  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
-  if (!Number.isFinite(parsed) || (options.integer && !Number.isInteger(parsed))) {
-    if (options.required) {
-      throw new Error(`${key} must be a${options.integer ? "n integer" : " number"}.`);
-    }
-    return undefined;
-  }
-  return parsed;
-}
 
 function resolveTopicName(topic: string): { topic: string; alreadyResolved: boolean } {
   const trimmed = topic.trim();
