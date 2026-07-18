@@ -2,11 +2,13 @@ import type { ChannelMessageActionAdapter } from "openclaw/plugin-sdk/channel-co
 import {
   type OpenClawConfig,
   type ChannelMessageActionName,
+} from "openclaw/plugin-sdk/channel-core";
+import {
+  getChatChannelMeta,
   jsonResult,
   readNumberParam,
   readStringParam,
-} from "openclaw/plugin-sdk/channel-core";
-import { getChatChannelMeta } from "openclaw/plugin-sdk/core";
+} from "openclaw/plugin-sdk/core";
 import { resolveZulipAccount } from "./zulip/accounts.js";
 import {
   addZulipReaction,
