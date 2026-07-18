@@ -29,28 +29,23 @@ High-performance OpenClaw channel plugin for Zulip streams and private messages 
 
 ## Quick Start
 
-> 💡 **The simplest way to get started:** Install from ClawHub, restart the gateway, then run the interactive onboarding wizard.
+> 💡 **The simplest way to use this copy:** Clone the repository, validate it, add the local clone to OpenClaw's plugin load paths, then configure your Zulip bot credentials.
 
 ```bash
-# 1. Install from ClawHub
-openclaw plugins install clawhub:@niyazmft/openclaw-zulip
+# 1. Clone this repository
+git clone https://github.com/jeffsnell/openclaw-zulip-bridge.git
+cd openclaw-zulip-bridge
 
-# 2. Restart the gateway
+# 2. Install dependencies and validate
+pnpm install
+pnpm run check
+
+# 3. Add this local path to OpenClaw's plugin load paths, then restart OpenClaw
 openclaw gateway restart
-
-# 3. Run the interactive channel setup wizard
-openclaw channels add
-# → Select "Zulip (plugin)" → enter API key, email, URL → route to agent
-
-# 4. Approve yourself for DMs (dmPolicy defaults to "pairing")
-#    Send a DM to your bot first, then copy the pairing code and run:
-openclaw pairing approve zulip <PAIRING_CODE>
-
-# 5. Test
-#    Send a DM to your bot or mention it in a stream
+openclaw channels status --probe
 ```
 
-That's it — no manual config editing needed.
+See [Installation](#installation) for the OpenClaw config shape and Zulip channel settings.
 
 ---
 
@@ -86,89 +81,99 @@ That's it — no manual config editing needed.
 
 ## Installation
 
-### From ClawHub (Recommended)
+This repository can be used as a local OpenClaw plugin by cloning it and adding the clone path to OpenClaw's plugin load paths.
 
-The simplest path — install from ClawHub, restart, then use the built-in wizard:
+### 1. Clone The Repository
 
 ```bash
-# Install
-openclaw plugins install clawhub:@niyazmft/openclaw-zulip
-
-# Restart gateway (required for the host to load the new plugin)
-openclaw gateway restart
-
-# Run the interactive setup wizard
-openclaw channels add
-# → Select "Zulip (plugin)" → follow the prompts
+git clone https://github.com/jeffsnell/openclaw-zulip-bridge.git
+cd openclaw-zulip-bridge
 ```
 
-### From Source (Development / Offline Machines)
+Do not clone directly into `~/.openclaw/extensions/zulip`. Use a normal project directory and load that path from OpenClaw config.
 
-> ⚠️ **Do NOT clone directly into `~/.openclaw/extensions/zulip`.** This creates a stale config entry that blocks reinstallation. Always clone to a neutral directory first.
+### 2. Install Dependencies And Validate
 
-1. **Pre-flight check** (verify your environment):
-
-   ```bash
-   # Check OpenClaw version (>= 2026.6.0 recommended)
-   openclaw --version
-   # Ensure no stale zulip config exists
-   openclaw plugins list --json | grep zulip
-   ```
-
-   If you see a stale config warning, run cleanup first:
-
-   ```bash
-   openclaw plugins uninstall zulip --force
-   ```
-
-2. **Clone and build**:
+Use pnpm:
 
 ```bash
-# Clone to a neutral directory (NOT inside ~/.openclaw/extensions/)
-git clone https://github.com/niyazmft/openclaw-zulip-bridge.git /tmp/openclaw-zulip-bridge
-cd /tmp/openclaw-zulip-bridge
 pnpm install
-pnpm run build
+pnpm run check
 ```
 
-3. **Install the built plugin**:
+### 3. Add The Plugin Load Path To OpenClaw
+
+Add the local repository path to your OpenClaw config:
+
+```json
+{
+  "plugins": {
+    "load": {
+      "paths": [
+        "/absolute/path/to/openclaw-zulip-bridge"
+      ]
+    },
+    "zulip": {
+      "enabled": true
+    }
+  }
+}
+```
+
+### 4. Configure The Zulip Channel
+
+Add your Zulip bot credentials to OpenClaw's channel config:
+
+```json
+{
+  "channels": {
+    "zulip": {
+      "enabled": true,
+      "name": "Zulip Bot",
+      "url": "https://your-zulip-server.example.com",
+      "email": "bot@example.com",
+      "apiKey": "your-zulip-bot-api-key",
+      "dmPolicy": "open",
+      "groupPolicy": "allowlist",
+      "chatmode": "oncall",
+      "streams": ["*"],
+      "requireMention": true
+    }
+  }
+}
+```
+
+Do not commit real Zulip API keys or OpenClaw config files. Use placeholders in documentation and keep credentials in your local OpenClaw config or environment.
+
+### 5. Restart OpenClaw And Verify
 
 ```bash
-openclaw plugins install ./ --link
+openclaw gateway restart
+openclaw channels status --probe
 ```
 
-4. **Verify the installation**:
+Expected result:
 
-```bash
-openclaw plugins doctor
-openclaw plugins list --json | python3 -c "import json,sys; z=[p for p in json.load(sys.stdin).get('plugins',[]) if p['id']=='zulip']; print('OK' if z and z[0]['activated'] else 'FAIL')"
+```text
+Zulip default (...): enabled, configured, running, connected, works
 ```
 
-5. **Configure the plugin**:
+### Offline Installation
 
-```bash
-openclaw channels add
-# Select "Zulip (plugin)" and follow the prompts
-```
-
-#### Offline Installation
-
-This plugin has **zero production npm dependencies**. You can build it on a connected machine, then copy the folder to an offline machine:
+This plugin has zero production npm dependencies. You can build it on a connected machine, then copy the folder to an offline machine:
 
 ```bash
 # On the connected machine:
-git clone https://github.com/niyazmft/openclaw-zulip-bridge.git /tmp/zulip-bridge
+git clone https://github.com/jeffsnell/openclaw-zulip-bridge.git /tmp/zulip-bridge
 cd /tmp/zulip-bridge
 pnpm install
-pnpm run build
+pnpm run check
 ```
 
-Then on the offline machine, from the copied folder:
+Then on the offline machine, copy the validated folder to a local project path, add that path to OpenClaw's plugin load paths, configure `channels.zulip`, restart OpenClaw, and run:
 
 ```bash
-openclaw plugins install ./ --link
-openclaw channels add
-# Select "Zulip (plugin)" and follow the prompts
+openclaw channels status --probe
 ```
 
 ---
@@ -333,19 +338,21 @@ openclaw gateway restart
 
 **Fix:** Add `"streaming": { "type": "boolean" }` to both `configSchema` and `channelConfigs.schema` in the manifest.
 
-### openclaw plugins install ./ --link fails
-Install from ClawHub:
+### Local plugin load path does not work
+
+Prefer loading this repository from a normal project directory via `plugins.load.paths`.
+
+Check:
 
 ```bash
-openclaw plugins install clawhub:@niyazmft/openclaw-zulip
+pwd
+pnpm install
+pnpm run check
+openclaw gateway restart
+openclaw channels status --probe
 ```
 
-Or from source without `--link`:
-
-```bash
-rm -rf scripts/
-openclaw plugins install ./ --force
-```
+Then verify your OpenClaw config points to the absolute path of this local repository.
 
 ### "plugin not found: zulip" after installing
 1. Restart the gateway: `openclaw gateway restart`
