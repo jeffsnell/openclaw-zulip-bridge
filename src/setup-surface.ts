@@ -1,12 +1,4 @@
-import {
-  createStandardChannelSetupStatus,
-  formatDocsLink,
-  type ChannelSetupWizard,
-} from "openclaw/plugin-sdk/setup";
-import {
-  DEFAULT_ACCOUNT_ID,
-  type OpenClawConfig,
-} from "openclaw/plugin-sdk/core";
+import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
 import {
   listZulipAccountIds,
   resolveZulipAccount,
@@ -16,7 +8,10 @@ import { normalizeZulipBaseUrl } from "./zulip/client.js";
 import { isZulipConfigured, zulipSetupAdapter } from "./setup-core.js";
 
 const channel = "zulip" as const;
+const DEFAULT_ACCOUNT_ID = "default";
 export { zulipSetupAdapter } from "./setup-core.js";
+
+type ChannelSetupWizard = Record<string, unknown>;
 
 export const ZULIP_SETUP_HELP_LINES = [
   "1) In Zulip: Settings -> Bots -> Add a new bot",
@@ -26,7 +21,7 @@ export const ZULIP_SETUP_HELP_LINES = [
   "",
   "Important: Enable streaming mode so the bot can receive messages.",
   "Tip: the bot must be a member of any stream you want it to monitor.",
-  `Docs: ${formatDocsLink("/channels/zulip", "channels/zulip")}`,
+  "Docs: channels/zulip",
 ];
 
 function resolveSetupAccountId(cfg: OpenClawConfig, accountId: string): string {
@@ -38,19 +33,17 @@ export const zulipSetupWizard: ChannelSetupWizard = {
   // credentials array required by OpenClaw host's isDeclarativeChannelSetupWizard() check.
   // We keep our richer textInputs below; these credentials just satisfy the structural requirement.
   credentials: [],
-  status: createStandardChannelSetupStatus({
-    channelLabel: "Zulip",
-    configuredLabel: "configured",
-    unconfiguredLabel: "needs api key + email + url",
-    configuredHint: "configured",
-    unconfiguredHint: "needs setup",
-    configuredScore: 2,
-    unconfiguredScore: 1,
-    resolveConfigured: ({ cfg }) =>
-      listZulipAccountIds(cfg).some((accountId) =>
-        isZulipConfigured(resolveZulipAccount({ cfg, accountId })),
-      ),
-  }),
+  status: ({ cfg }: { cfg: OpenClawConfig }) => {
+    const configured = listZulipAccountIds(cfg).some((accountId) =>
+      isZulipConfigured(resolveZulipAccount({ cfg, accountId })),
+    );
+    return {
+      label: configured ? "configured" : "needs api key + email + url",
+      hint: configured ? "configured" : "needs setup",
+      score: configured ? 2 : 1,
+      configured,
+    };
+  },
   introNote: {
     title: "Zulip bot setup",
     lines: ZULIP_SETUP_HELP_LINES,
