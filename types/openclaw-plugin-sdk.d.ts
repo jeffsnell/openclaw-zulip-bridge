@@ -63,7 +63,6 @@ declare module "openclaw/plugin-sdk/channel-core" {
   export const defineChannelPluginEntry: any;
   export const definePluginEntry: any;
   export const defineSetupPluginEntry: any;
-  export const formatPairingApproveHint: any;
   export const jsonResult: any;
   export const readNumberParam: any;
   export const readStringParam: any;
