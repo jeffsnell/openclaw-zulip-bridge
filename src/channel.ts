@@ -2,10 +2,9 @@ import {
   createChatChannelPlugin,
   deleteAccountFromConfigSection,
   setAccountEnabledInConfigSection,
-  formatPairingApproveHint,
   type ChannelAccountSnapshot,
 } from "openclaw/plugin-sdk/channel-core";
-import { DEFAULT_ACCOUNT_ID } from "openclaw/plugin-sdk/core";
+import { DEFAULT_ACCOUNT_ID, formatPairingApproveHint } from "openclaw/plugin-sdk/core";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/channel-core";
 import type { ZulipConfig } from "./types.js";
 import { resolveZulipGroupRequireMention } from "./group-mentions.js";
