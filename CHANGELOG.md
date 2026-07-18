@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Calendar Versioning](https://calver.org/) in the format `YYYY.M.PATCH`.
 
+## [Unreleased]
+
+### Fixed
+- Restored compatibility with OpenClaw `2026.7.1-2` (`0790d9f` observed on macOS, `2026.7.1-2` observed on Fred's Linux gateway) after the channel plugin SDK moved several helper exports.
+- Updated pairing-hint imports to use `formatPairingApproveHint` from `openclaw/plugin-sdk/core`.
+- Avoided plugin load races by importing current SDK helper functions directly from stable SDK subpaths instead of runtime-sensitive re-export paths.
+- Restored Zulip message action parameter parsing by importing `readStringParam` and `readNumberParam` from `openclaw/plugin-sdk/core`.
+- Restored Zulip send action results by importing `jsonResult` from `openclaw/plugin-sdk/core`, matching the current OpenClaw action result contract.
+- Reconciled Fred and Gene bridge histories after Gene rebuilt a compatible patch from notes; current local/NAS bridge head is `e6dcd05`, preserving both histories while keeping Fred's tested source tree.
+
+### Verified
+- Fred, Gene, and Ginger all validated bridge commit `e6dcd05` or equivalent tested tree with `pnpm run check`.
+- Current expected check result: `107 passed, 1 skipped`.
+- Fred, Gene, and Ginger each passed `openclaw config validate`, `openclaw status --deep`, and a real Zulip message/reply round trip after the OpenClaw `2026.7.1-2` update.
+- Fred's post-rollout Zulip security baseline uses `dmPolicy: "allowlist"` and `groupPolicy: "allowlist"` with Jeff's Zulip account allowlisted; Fred's `openclaw security audit --deep` dropped the Zulip open-DM/open-stream findings from critical to zero critical findings.
+
 ## [2026.5.1] - 2026-05-01
 
 ### Added
@@ -39,13 +55,6 @@ and this project adheres to [Calendar Versioning](https://calver.org/) in the fo
 ### Fixed
 - Various queue registration stability issues
 - Message deduplication edge cases
-
-## [Unreleased]
-
-### Planned
-- Performance improvements for response dispatch times
-- Additional stream filtering options
-- Enhanced error recovery
 
 ---
 
