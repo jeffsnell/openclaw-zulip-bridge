@@ -25,7 +25,7 @@ export type ZulipUser = {
   is_admin?: boolean | null;
 };
 
-export type ZulipPresenceEntry = {
+type ZulipPresenceEntry = {
   status?: "active" | "idle" | string;
   timestamp?: number;
   client?: string | null;
@@ -68,8 +68,27 @@ export type ZulipMessage = {
 };
 
 /**
+ * Checks whether a URL hostname resolves to an internal/private IP or
+ * well-known metadata endpoint. Used to prevent SSRF.
+ */
+export function isInternalHost(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (["localhost", "127.0.0.1", "::1", "0.0.0.0"].includes(h)) return true;
+    if (h === "169.254.169.254") return true; // AWS metadata
+    if (/^10\./.test(h) || /^192\.168\./.test(h)) return true;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Normalizes a Zulip base URL by trimming whitespace and removing trailing slashes.
  * Security: Only http:// and https:// protocols are allowed to prevent SSRF and protocol smuggling.
+ * Also rejects internal/private IP addresses to prevent SSRF to localhost or cloud metadata endpoints.
  */
 export function normalizeZulipBaseUrl(raw?: string | null): string | undefined {
   const trimmed = raw?.trim();
@@ -78,6 +97,10 @@ export function normalizeZulipBaseUrl(raw?: string | null): string | undefined {
   }
   // Security check: only allow http or https protocols.
   if (!/^https?:\/\//i.test(trimmed)) {
+    return undefined;
+  }
+  // Security check: reject internal/private IPs and metadata endpoints.
+  if (isInternalHost(trimmed)) {
     return undefined;
   }
   return trimmed.replace(/\/+$/, "");
@@ -149,18 +172,26 @@ export function createZulipClient(params: {
     if (init?.body && !headers.has("Content-Type") && typeof init.body === "string") {
       headers.set("Content-Type", "application/x-www-form-urlencoded");
     }
-    const res = await fetchImpl(url, { ...init, headers });
-    if (!res.ok) {
-      const detail = await readZulipError(res);
-      const retryAfterMs = resolveRetryAfterMs(res);
-      const error = new Error(
-        `Zulip API ${res.status} ${res.statusText}: ${detail || "unknown error"}`,
-      ) as Error & { status?: number; retryAfterMs?: number };
-      error.status = res.status;
-      error.retryAfterMs = retryAfterMs;
-      throw error;
+    // Security/Reliability: default 30s timeout prevents indefinite hangs
+    const controller = new AbortController();
+    const timeoutMs = 30000;
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url, { ...init, headers, signal: controller.signal });
+      if (!res.ok) {
+        const detail = await readZulipError(res);
+        const retryAfterMs = resolveRetryAfterMs(res);
+        const error = new Error(
+          `Zulip API ${res.status} ${res.statusText}: ${detail || "unknown error"}`,
+        ) as Error & { status?: number; retryAfterMs?: number };
+        error.status = res.status;
+        error.retryAfterMs = retryAfterMs;
+        throw error;
+      }
+      return (await res.json()) as T;
+    } finally {
+      clearTimeout(timeout);
     }
-    return (await res.json()) as T;
   };
 
   return { baseUrl, authHeader, fetchImpl, request };
@@ -173,7 +204,7 @@ function assertSuccess(payload: ZulipApiResponse, context: string): void {
   throw new Error(`${context}: ${payload.msg || "unknown error"}`);
 }
 
-export async function zulipRequestWithRetry<T>(
+async function zulipRequestWithRetry<T>(
   client: ZulipClient,
   path: string,
   init?: RequestInit,
@@ -331,7 +362,7 @@ export async function registerZulipQueue(
   };
 }
 
-export async function getZulipEvents(
+async function getZulipEvents(
   client: ZulipClient,
   params: {
     queueId: string;
@@ -488,12 +519,19 @@ export async function uploadZulipFile(
 ): Promise<{ url: string }> {
   const resolvedPath = path.resolve(filePath);
   const tmpDir = path.resolve(os.tmpdir());
-  const dataDir = path.resolve(getZulipRuntime().paths.dataDir);
+  const rawDataDir = getZulipRuntime().paths?.dataDir;
+  const dataDir = rawDataDir ? path.resolve(rawDataDir) : null;
 
-  if (!resolvedPath.startsWith(tmpDir + path.sep) && !resolvedPath.startsWith(dataDir + path.sep)) {
+  const allowedPaths: string[] = [tmpDir + path.sep];
+  if (dataDir) {
+    allowedPaths.push(dataDir + path.sep);
+  }
+
+  const isAllowed = allowedPaths.some((allowed) => resolvedPath.startsWith(allowed));
+  if (!isAllowed) {
       throw new Error(
           `Refusing to upload file from unauthorized path: ${filePath}. ` +
-          `Allowed paths are under ${tmpDir} or ${dataDir}.`
+          `Allowed paths are under ${tmpDir}${dataDir ? ` or ${dataDir}` : ""}.`
       );
   }
 

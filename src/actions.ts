@@ -453,7 +453,13 @@ export const zulipMessageActions: ChannelMessageActionAdapter = {
     const { client, account } = resolveZulipClient(cfg, accountId ?? undefined);
 
     if (action === "send") {
-      const to = readStringParam(params, "to", { required: true });
+      const to =
+        readStringParam(params, "to") ??
+        readStringParam(params, "target") ??
+        readStringParam(params, "chatId");
+      if (!to) {
+        throw new Error("to is required for Zulip sends.");
+      }
       const content = readSendMessageContent(params);
       const target = parseSendTarget(to);
 

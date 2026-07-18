@@ -1,14 +1,74 @@
-import {
-  BlockStreamingCoalesceSchema,
-  buildCatchallMultiAccountChannelSchema,
-  buildChannelConfigSchema,
-  DmPolicySchema,
-  GroupPolicySchema,
-  MarkdownConfigSchema,
-  requireOpenAllowFrom,
-} from "openclaw/plugin-sdk/bundled-channel-config-schema";
-import { z } from "openclaw/plugin-sdk/zod";
+import { z, type ZodObject, type ZodRawShape, type ZodTypeAny } from "zod";
 import { zulipChannelConfigUiHints } from "./config-ui-hints.js";
+
+const DmPolicySchema = z.enum(["open", "allowlist", "pairing", "disabled"]);
+const GroupPolicySchema = z.enum(["open", "allowlist", "disabled"]);
+const MarkdownConfigSchema = z
+  .object({
+    mode: z.string().optional(),
+  })
+  .passthrough();
+const BlockStreamingCoalesceSchema = z
+  .object({
+    minChars: z.number().int().positive().optional(),
+    idleMs: z.number().int().positive().optional(),
+  })
+  .passthrough();
+
+function buildCatchallMultiAccountChannelSchema<T extends ZodObject<ZodRawShape>>(accountSchema: T) {
+  return accountSchema.extend({
+    accounts: z.object({}).catchall(accountSchema).optional(),
+    defaultAccount: z.string().optional(),
+  });
+}
+
+function buildChannelConfigSchema(schema: ZodTypeAny, options?: { uiHints?: unknown }) {
+  return {
+    schema: {
+      type: "object",
+      additionalProperties: true,
+    },
+    ...(options?.uiHints ? { uiHints: options.uiHints } : {}),
+    runtime: {
+      safeParse(value: unknown) {
+        const result = schema.safeParse(value);
+        if (result.success) {
+          return { success: true, data: result.data };
+        }
+        return {
+          success: false,
+          issues: result.error.issues.map((issue) => ({
+            ...issue,
+            path: issue.path.filter((segment) => {
+              const kind = typeof segment;
+              return kind === "string" || kind === "number";
+            }),
+          })),
+        };
+      },
+    },
+  };
+}
+
+function requireOpenAllowFrom(params: {
+  policy: unknown;
+  allowFrom: unknown;
+  ctx: z.RefinementCtx;
+  path: (string | number)[];
+  message: string;
+}) {
+  if (params.policy !== "open") {
+    return;
+  }
+  const allowFrom = Array.isArray(params.allowFrom) ? params.allowFrom : [];
+  if (!allowFrom.some((entry) => String(entry).trim() === "*")) {
+    params.ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: params.path,
+      message: params.message,
+    });
+  }
+}
 
 const ZulipAccountSchema = z.object({
   name: z.string().optional(),
@@ -49,7 +109,7 @@ const ZulipAccountSchema = z.object({
   autoSendOnMissingTool: z.boolean().optional(),
 });
 
-export const ZulipConfigSchema = buildCatchallMultiAccountChannelSchema(
+const ZulipConfigSchema = buildCatchallMultiAccountChannelSchema(
   ZulipAccountSchema,
 ).extend({
   streaming: z.boolean().optional(),

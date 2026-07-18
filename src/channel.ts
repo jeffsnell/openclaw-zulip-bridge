@@ -7,9 +7,13 @@ import {
 import { DEFAULT_ACCOUNT_ID, formatPairingApproveHint } from "openclaw/plugin-sdk/core";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/channel-core";
 import type { ZulipConfig } from "./types.js";
+import { zulipMessageActions } from "./actions.js";
+import { ZulipChannelConfigSchema } from "./config-schema.js";
 import { resolveZulipGroupRequireMention } from "./group-mentions.js";
 import { looksLikeZulipTargetId, normalizeZulipMessagingTarget } from "./normalize.js";
 import { getZulipRuntime } from "./runtime.js";
+import { zulipSetupAdapter } from "./setup-core.js";
+import { zulipSetupWizard } from "./setup-surface.js";
 import {
   listZulipAccountIds,
   resolveDefaultZulipAccountId,
@@ -17,7 +21,6 @@ import {
   type ResolvedZulipAccount,
 } from "./zulip/accounts.js";
 import { maskPII } from "./zulip/monitor-helpers.js";
-import { monitorZulipProvider } from "./zulip/monitor.js";
 import { probeZulip } from "./zulip/probe.js";
 import { sendMessageZulip } from "./zulip/send.js";
 
@@ -60,6 +63,8 @@ export const zulipPlugin = createChatChannelPlugin<ResolvedZulipAccount>({
     meta: {
       ...meta,
     },
+    setup: zulipSetupAdapter,
+    setupWizard: zulipSetupWizard,
     capabilities: {
       chatTypes: ["direct", "channel", "group", "thread"],
       threads: true,
@@ -69,6 +74,7 @@ export const zulipPlugin = createChatChannelPlugin<ResolvedZulipAccount>({
       blockStreamingCoalesceDefaults: { minChars: 1500, idleMs: 1000 },
     },
     reload: { configPrefixes: ["channels.zulip"] },
+    configSchema: ZulipChannelConfigSchema,
     config: {
       listAccountIds: (cfg) => listZulipAccountIds(cfg),
       resolveAccount: (cfg, accountId) => resolveZulipAccount({ cfg, accountId }),
@@ -109,6 +115,7 @@ export const zulipPlugin = createChatChannelPlugin<ResolvedZulipAccount>({
     groups: {
       resolveRequireMention: resolveZulipGroupRequireMention,
     },
+    actions: zulipMessageActions,
     status: {
       defaultRuntime: {
         accountId: DEFAULT_ACCOUNT_ID,
@@ -188,6 +195,7 @@ export const zulipPlugin = createChatChannelPlugin<ResolvedZulipAccount>({
         }
 
         ctx.log?.info?.(`[${account.accountId}] starting provider`);
+        const { monitorZulipProvider } = await import("./zulip/monitor.js");
         return monitorZulipProvider({
           apiKey,
           email,
