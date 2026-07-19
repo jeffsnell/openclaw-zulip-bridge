@@ -1,5 +1,12 @@
 # OpenClaw Zulip Bridge
 
+> **Original project attribution**
+>
+> This repository was cloned and adapted from the original GitHub project
+> [`niyazmft/openclaw-zulip-bridge`](https://github.com/niyazmft/openclaw-zulip-bridge).
+> The current `jeffsnell/openclaw-zulip-bridge` repository preserves that project history
+> and continues development for Jeff Snell's OpenClaw/Zulip deployment.
+
 [![Version](https://img.shields.io/badge/version-2026.7.4-blue)](https://github.com/niyazmft/openclaw-zulip-bridge/releases)
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-%3E%3D2026.6.0-green)](https://openclaw.ai)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org)
