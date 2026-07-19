@@ -278,10 +278,13 @@ export const zulipPlugin = createChatChannelPlugin<ResolvedZulipAccount>({
       });
       return { channel: "zulip", ...result };
     },
-    sendMedia: async ({ to, text, mediaUrl, accountId }) => {
+    sendMedia: async ({ to, text, mediaUrl, mediaAccess, mediaLocalRoots, mediaReadFile, accountId }) => {
       const result = await sendMessageZulip(to, text, {
         accountId: accountId ?? undefined,
         mediaUrl,
+        mediaAccess,
+        mediaLocalRoots,
+        mediaReadFile,
       });
       return { channel: "zulip", ...result };
     },

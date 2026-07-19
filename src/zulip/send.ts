@@ -22,6 +22,13 @@ export type ZulipSendOpts = {
   baseUrl?: string;
   accountId?: string;
   mediaUrl?: string;
+  mediaAccess?: {
+    localRoots?: string[] | "any";
+    readFile?: (filePath: string) => Promise<Buffer | Uint8Array | ArrayBuffer | string>;
+    workspaceDir?: string;
+  };
+  mediaLocalRoots?: string[] | "any";
+  mediaReadFile?: (filePath: string) => Promise<Buffer | Uint8Array | ArrayBuffer | string>;
   topic?: string;
   sessionKey?: string;
   kind?: "dm" | "channel";
@@ -129,6 +136,32 @@ async function writeTempFile(buffer: Buffer, filename: string): Promise<string> 
   const filePath = path.join(dir, filename);
   await fsPromises.writeFile(filePath, buffer);
   return filePath;
+}
+
+function localMediaFilename(mediaUrl: string): string {
+  try {
+    if (mediaUrl.startsWith("file:")) {
+      return path.basename(fileURLToPath(mediaUrl)) || "upload.bin";
+    }
+  } catch {
+    return "upload.bin";
+  }
+  return path.basename(mediaUrl) || "upload.bin";
+}
+
+function resolveMediaReadFile(opts: ZulipSendOpts) {
+  return opts.mediaAccess?.readFile ?? opts.mediaReadFile;
+}
+
+function resolveMediaLocalRoots(opts: ZulipSendOpts) {
+  return opts.mediaAccess?.localRoots ?? opts.mediaLocalRoots;
+}
+
+function toBuffer(value: Buffer | Uint8Array | ArrayBuffer | string): Buffer {
+  if (Buffer.isBuffer(value)) return value;
+  if (typeof value === "string") return Buffer.from(value);
+  if (value instanceof ArrayBuffer) return Buffer.from(value);
+  return Buffer.from(value);
 }
 
 function parseZulipTarget(raw: string): ZulipTarget {
@@ -242,6 +275,7 @@ export async function sendMessageZulip(
   if (mediaUrl) {
     const isZulipHosted = isHttpUrl(mediaUrl) && mediaUrl.startsWith(baseUrl);
     const isRemote = isHttpUrl(mediaUrl);
+    const readLocalMedia = resolveMediaReadFile(opts);
 
     if (isRemote && !isZulipHosted) {
       // Security: reject internal/private IPs to prevent SSRF via mediaUrl
@@ -287,13 +321,46 @@ export async function sendMessageZulip(
         }
       }
     } else if (!isRemote) {
-      core.log?.(
-        formatZulipLog("zulip outbound security warning: rejected non-http mediaUrl", {
-          accountId: account.accountId,
-          mediaUrl: maskPII(mediaUrl),
-        }),
-      );
-      mediaUrl = undefined;
+      const localRoots = resolveMediaLocalRoots(opts);
+      try {
+        if (readLocalMedia) {
+          if (!localRoots || (Array.isArray(localRoots) && localRoots.length === 0)) {
+            throw new Error("Host media read requires explicit localRoots.");
+          }
+          const localBuffer = toBuffer(await readLocalMedia(mediaUrl));
+          tempFilePath = await writeTempFile(localBuffer, localMediaFilename(mediaUrl));
+          tempFileCleanup = true;
+          const upload = await uploadZulipFile(client, tempFilePath);
+          mediaUrl = upload.url;
+          await fsPromises.unlink(tempFilePath).catch(() => undefined);
+          await fsPromises.rm(path.dirname(tempFilePath), { recursive: true, force: true }).catch(() => undefined);
+        } else {
+          const localPath = mediaUrl.startsWith("file:") ? fileURLToPath(mediaUrl) : mediaUrl;
+          const upload = await uploadZulipFile(client, localPath);
+          mediaUrl = upload.url;
+        }
+      } catch (err: unknown) {
+        if (tempFileCleanup && tempFilePath) {
+          await fsPromises.unlink(tempFilePath).catch(() => undefined);
+          await fsPromises.rm(path.dirname(tempFilePath), { recursive: true, force: true }).catch(() => undefined);
+        }
+        const reason = err instanceof Error ? err.message : String(err);
+        const shouldRejectAsUnsafe =
+          reason.includes("Host media read requires explicit localRoots") ||
+          reason.includes("Refusing to upload file from unauthorized path") ||
+          reason.includes("The URL must be of scheme file");
+        if (!shouldRejectAsUnsafe) {
+          throw err;
+        }
+        core.log?.(
+          formatZulipLog("zulip outbound security warning: rejected non-http mediaUrl", {
+            accountId: account.accountId,
+            mediaUrl: maskPII(mediaUrl),
+            reason,
+          }),
+        );
+        mediaUrl = undefined;
+      }
     }
     message = normalizeMessage(message, mediaUrl);
   }

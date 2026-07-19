@@ -10,6 +10,7 @@ import {
   readStringParam,
 } from "openclaw/plugin-sdk/core";
 import { resolveZulipAccount } from "./zulip/accounts.js";
+import { sendMessageZulip } from "./zulip/send.js";
 import {
   addZulipReaction,
   createZulipClient,
@@ -226,6 +227,38 @@ function readSendMessageContent(params: Record<string, unknown>): string {
   }
   assertStringLength(trimmed, "message", MAX_STRING_LENGTH);
   return trimmed;
+}
+
+function collectSendMediaUrls(params: Record<string, unknown>): string[] {
+  const urls: string[] = [];
+  const append = (value: unknown) => {
+    if (typeof value === "string" && value.trim()) {
+      urls.push(value.trim());
+    }
+  };
+
+  append(params.mediaUrl);
+  append(params.media);
+  append(params.path);
+  append(params.filePath);
+
+  if (Array.isArray(params.mediaUrls)) {
+    for (const item of params.mediaUrls) append(item);
+  }
+
+  if (Array.isArray(params.attachments)) {
+    for (const attachment of params.attachments) {
+      if (!attachment || typeof attachment !== "object") continue;
+      const record = attachment as Record<string, unknown>;
+      append(record.media);
+      append(record.mediaUrl);
+      append(record.url);
+      append(record.path);
+      append(record.filePath);
+    }
+  }
+
+  return Array.from(new Set(urls));
 }
 
 const resolvedTopicPrefixes = ["✔", "✅"];
@@ -449,7 +482,7 @@ export const zulipMessageActions: ChannelMessageActionAdapter = {
     const accountId = typeof args.accountId === "string" ? args.accountId.trim() : undefined;
     return { to, accountId };
   },
-  handleAction: async ({ action, params, cfg, accountId }) => {
+  handleAction: async ({ action, params, cfg, accountId, mediaAccess, mediaLocalRoots, mediaReadFile }) => {
     const { client, account } = resolveZulipClient(cfg, accountId ?? undefined);
 
     if (action === "send") {
@@ -461,6 +494,22 @@ export const zulipMessageActions: ChannelMessageActionAdapter = {
         throw new Error("to is required for Zulip sends.");
       }
       const content = readSendMessageContent(params);
+      const mediaUrls = collectSendMediaUrls(params);
+      if (mediaUrls.length > 0) {
+        let result: Awaited<ReturnType<typeof sendMessageZulip>> | undefined;
+        let first = true;
+        for (const mediaUrl of mediaUrls) {
+          result = await sendMessageZulip(to, first ? content : "", {
+            accountId: account.accountId,
+            mediaUrl,
+            mediaAccess,
+            mediaLocalRoots,
+            mediaReadFile,
+          });
+          first = false;
+        }
+        return jsonResult({ success: true, messageId: result?.messageId });
+      }
       const target = parseSendTarget(to);
 
       if (target.kind === "stream") {
