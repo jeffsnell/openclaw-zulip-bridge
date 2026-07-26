@@ -39,3 +39,21 @@ test("getZulipEventsWithRetry retries once on 429 and then succeeds", async () =
   assert.equal(payload.result, "success");
   assert.deepEqual(payload.events?.map((event) => event.id), [42]);
 });
+
+test("createZulipClient preserves a caller-provided abort signal", async () => {
+  const controller = new AbortController();
+  let receivedSignal: AbortSignal | null | undefined;
+  const client = createZulipClient({
+    baseUrl: "https://zulip.example.com",
+    email: "bot@example.com",
+    apiKey: "secret",
+    fetchImpl: async (_url, init) => {
+      receivedSignal = init?.signal;
+      return jsonResponse({ result: "success" });
+    },
+  });
+
+  await client.request("/events", { signal: controller.signal });
+
+  assert.equal(receivedSignal, controller.signal);
+});

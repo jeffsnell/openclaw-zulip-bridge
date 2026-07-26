@@ -172,12 +172,13 @@ export function createZulipClient(params: {
     if (init?.body && !headers.has("Content-Type") && typeof init.body === "string") {
       headers.set("Content-Type", "application/x-www-form-urlencoded");
     }
-    // Security/Reliability: default 30s timeout prevents indefinite hangs
-    const controller = new AbortController();
-    const timeoutMs = 30000;
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    // Callers such as Zulip event polling own longer-lived request deadlines.
+    // Only install the default timeout when the caller did not provide a signal.
+    const controller = init?.signal ? null : new AbortController();
+    const timeout = controller ? setTimeout(() => controller.abort(), 30000) : null;
+    const signal = init?.signal ?? controller?.signal;
     try {
-      const res = await fetchImpl(url, { ...init, headers, signal: controller.signal });
+      const res = await fetchImpl(url, { ...init, headers, signal });
       if (!res.ok) {
         const detail = await readZulipError(res);
         const retryAfterMs = resolveRetryAfterMs(res);
@@ -190,7 +191,9 @@ export function createZulipClient(params: {
       }
       return (await res.json()) as T;
     } finally {
-      clearTimeout(timeout);
+      if (timeout) {
+        clearTimeout(timeout);
+      }
     }
   };
 
